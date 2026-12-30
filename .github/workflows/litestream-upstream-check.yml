@@ -26,17 +26,29 @@ jobs:
 
           findings=()
 
-          issue_state=$(gh issue view 84 -R fractaledmind/litestream-ruby --json state --jq .state)
-          if [ "$issue_state" != "OPEN" ]; then
-            findings+=("- [ ] fractaledmind/litestream-ruby#84 (deploy overlap lock) is ${issue_state}. Check whether the lock was released and Cloud Run rollouts are now safe.")
+          docker_version=$(sed -n 's|^ADD .*/benbjohnson/litestream/releases/download/v\([0-9.]*\)/.*|\1|p' Dockerfile)
+          if [ -z "$docker_version" ]; then
+            echo "::error::Could not read the Litestream version from the download URL in Dockerfile."
+            exit 1
           fi
 
-          docker_version=$(sed -n 's/^ARG LITESTREAM_VERSION=//p' Dockerfile)
+          # Litestream is pinned to a minor series (see .github/dependabot.yml), so only releases of
+          # that series are update candidates. The gs client check below covers moving to a newer one.
+          series="${docker_version%.*}."
+
+          series_release=$(gh release list -R benbjohnson/litestream --exclude-drafts --exclude-pre-releases --limit 200 \
+            --json tagName --jq '.[].tagName | ltrimstr("v")' | awk -v series="$series" 'index($0, series) == 1' | sort -V | tail -1)
+          echo "Dockerfile installs Litestream ${docker_version}; the latest ${series}x release is ${series_release:-not found}."
+          if [ -z "$series_release" ]; then
+            echo "::error::Could not find a Litestream ${series}x release."
+            exit 1
+          fi
+          if [ "$series_release" != "$docker_version" ]; then
+            findings+=("- [ ] Litestream ${series_release} is released. Dockerfile installs ${docker_version}; update the version in the download URL and the dpkg command.")
+          fi
 
           latest_release=$(gh release view -R benbjohnson/litestream --json tagName --jq '.tagName | ltrimstr("v")')
-          if [ -n "$docker_version" ] && [ "$latest_release" != "$docker_version" ]; then
-            findings+=("- [ ] Litestream ${latest_release} is released. Dockerfile installs ${docker_version}; update LITESTREAM_VERSION and LITESTREAM_SHA256.")
-          fi
+          echo "The latest Litestream release is ${latest_release}; checking its gs client."
 
           # Litestream 0.5 restores 0.3 backups only through clients implementing ReplicaClientV3,
           # and the gs client did not as of 0.5.18 (see #185). Upgrading is unsafe until it does.
@@ -47,9 +59,14 @@ jobs:
 
           latest_gem=$(curl -fsSL https://rubygems.org/api/v1/gems/litestream.json | jq -r .version)
           bundled=$(gh api "repos/fractaledmind/litestream-ruby/contents/lib/litestream/upstream.rb?ref=v${latest_gem}" --jq .content \
-            | base64 -d | sed -n 's/^ *VERSION = "\(.*\)"$/\1/p')
-          if [ -n "$docker_version" ] && [ "$(printf '%s\n' "$docker_version" "$bundled" | sort -V | head -1)" = "$docker_version" ]; then
-            findings+=("- [ ] litestream gem ${latest_gem} bundles Litestream ${bundled} (>= ${docker_version}). Remove the Dockerfile install and LITESTREAM_INSTALL_DIR.")
+            | base64 -d | sed -n 's/^ *VERSION = "v\{0,1\}\(.*\)"$/\1/p')
+          echo "litestream gem ${latest_gem} bundles Litestream ${bundled:-unknown}."
+          if [ -z "$bundled" ]; then
+            echo "::error::Could not read the Litestream version bundled with the gem."
+            exit 1
+          fi
+          if [[ "$bundled" == "$series"* ]] && [ "$(printf '%s\n' "$docker_version" "$bundled" | sort -V | head -1)" = "$docker_version" ]; then
+            findings+=("- [ ] litestream gem ${latest_gem} bundles Litestream ${bundled} (>= ${docker_version}). The Dockerfile install may no longer be needed.")
           fi
 
           existing=$(gh issue list --state open --search "in:title \"${ISSUE_TITLE}\"" --json number,title \
