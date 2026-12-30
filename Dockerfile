@@ -20,14 +20,15 @@ RUN apt-get update -qq && \
     apt-get install --no-install-recommends -y curl libjemalloc2 sqlite3 && \
     rm -rf /var/lib/apt/lists /var/cache/apt/archives
 
-ADD https://github.com/benbjohnson/litestream/releases/download/v0.3.13/litestream-v0.3.13-linux-amd64.deb /tmp/litestream-v0.3.13-linux-amd64.deb
-RUN cd /tmp &&  dpkg -i /tmp/litestream-v0.3.13-linux-amd64.deb
+ADD https://github.com/benbjohnson/litestream/releases/download/v0.3.14/litestream-v0.3.14-linux-amd64.deb /tmp/litestream-v0.3.14-linux-amd64.deb
+RUN cd /tmp &&  dpkg -i /tmp/litestream-v0.3.14-linux-amd64.deb
 
 # Set production environment
 ENV RAILS_ENV="production" \
     BUNDLE_DEPLOYMENT="1" \
     BUNDLE_PATH="/usr/local/bundle" \
-    BUNDLE_WITHOUT="development"
+    BUNDLE_WITHOUT="development" \
+    LITESTREAM_INSTALL_DIR="/usr/bin"
 
 # Throw-away build stage to reduce size of final image
 FROM base AS build
